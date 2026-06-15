@@ -5,6 +5,7 @@ import {
     stripControlChars,
     decodeSuggestStyle
 } from '#@shared/types.js';
+import { splitUrlSegments } from '#@shared/modules/linkify.js';
 import { TermCaps } from './caps.js';
 import { paint, styleDef, chromeDef, StyleDef } from './theme.js';
 import { padEndAnsi, padStartAnsi } from './ansiText.js';
@@ -59,13 +60,44 @@ const sanitize = stripControlChars;
 
 const asText = (v: FormattedData['field']): string => (typeof v === 'string' ? v : JSON.stringify(v));
 
+//render one URL as a terminal hyperlink: an OSC 8 link where the terminal
+//supports it, plain painted text otherwise. The location feeds the OSC 8
+//sequence, so it is sanitized (an embedded BEL/ESC could terminate the link
+//early or inject); the label is sanitized + painted, underlined where the tier
+//shows color. --show-urls reveals the bare location only when the label doesn't
+//already show it: a LINK field carries a distinct label, but an inline URL (and
+//a tokenizer LINK, whose name === location) is its own label - no `url (url)`.
+const renderLink = (location: string, label: string, def: StyleDef, o: RenderOpts): string => {
+    const tier = o.caps.tier;
+    const loc = sanitize(location);
+    const text = sanitize(label);
+    const painted = paint(text, { ...def, underline: tier !== 'mono' }, tier);
+    const linked = o.caps.hyperlinks ? `\x1b]8;;${loc}\x07${painted}\x1b]8;;\x07` : painted;
+    return o.showUrls && text !== loc ? `${linked} (${loc})` : linked;
+};
+
 const renderField = (f: FormattedData, o: RenderOpts): { text: string; trim: boolean } => {
     const { def, trim } = fieldStyle(f.suggestStyle);
     const tier = o.caps.tier;
 
     switch (f.fieldType) {
-        case 'STRING':
-            return { text: paint(sanitize(asText(f.field)), def, tier), trim };
+        case 'STRING': {
+            //web parity: http(s) URLs inside otherwise-plain text become
+            //clickable (OSC 8) hyperlinks too. Split on the raw text so the
+            //shared guard can reject a control-bearing match before it could
+            //reach an OSC 8 escape; every plain run is still sanitized. The
+            //no-URL case keeps the original single sanitize+paint.
+            const raw = asText(f.field);
+            const segments = splitUrlSegments(raw);
+            if (!segments.some(s => 'url' in s)) {
+                return { text: paint(sanitize(raw), def, tier), trim };
+            }
+            let text = '';
+            for (const s of segments) {
+                text += 'text' in s ? paint(sanitize(s.text), def, tier) : renderLink(s.url, s.url, def, o);
+            }
+            return { text, trim };
+        }
 
         case 'DATE': {
             const t = safeFormat(timeFormatter('date', o.locale, o.timeZone), asText(f.field));
@@ -78,15 +110,7 @@ const renderField = (f: FormattedData, o: RenderOpts): { text: string; trim: boo
                 //escapes only C0 - DEL/C1 bytes pass through - so sanitize it too
                 return { text: paint(sanitize(JSON.stringify(f.field)), def, tier), trim };
             }
-            //the location feeds an OSC 8 sequence: sanitize so an embedded
-            //BEL/ESC can't terminate the hyperlink early or inject
-            const location = sanitize(f.field.location);
-            const name = paint(sanitize(f.field.name), { ...def, underline: tier !== 'mono' }, tier);
-            const linked = o.caps.hyperlinks ? `\x1b]8;;${location}\x07${name}\x1b]8;;\x07` : name;
-            return {
-                text: o.showUrls ? `${linked} (${location})` : linked,
-                trim
-            };
+            return { text: renderLink(f.field.location, f.field.name, def, o), trim };
         }
 
         default:

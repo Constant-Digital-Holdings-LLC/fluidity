@@ -2,6 +2,7 @@ import { fetchLogger } from '#@shared/modules/logger.js';
 import { confFromDOM } from '#@shared/modules/fluidityConfig.js';
 import { inBrowser } from '#@shared/modules/utils.js';
 import { FluidityPacket, FormattedData, FluidityLink, isFluidityLink, decodeSuggestStyle } from '#@shared/types.js';
+import { splitUrlSegments } from '#@shared/modules/linkify.js';
 import { livenessOf } from './pulse.js';
 import { typeIn } from './typewriter.js';
 
@@ -476,11 +477,43 @@ export class FluidityUI {
             return trim ? [`fp-color-${color}`, 'fp-trim'] : [`fp-color-${color}`];
         };
 
+        //the clickable anchor shared by the LINK field type and inline URLs
+        //found inside STRING fields. http(s) is the caller's guarantee (a LINK
+        //field is validated upstream; an inline URL comes from splitUrlSegments,
+        //which only emits clean http(s) locations), so the href is always safe.
+        const makeAnchor = (location: string, text: string, classes: string[]): HTMLAnchorElement => {
+            const a = document.createElement('a');
+            a.href = location;
+            a.innerText = text;
+            a.classList.add('fp-link', ...classes);
+            a.setAttribute('target', '_blank');
+            a.rel = 'noopener noreferrer';
+            return a;
+        };
+
         const markupStringType = (field: string, suggestStyle = 0): DocumentFragment => {
             const stringFrag = document.createDocumentFragment();
             const span = document.createElement('span');
-            span.innerText = field;
             span.classList.add('fp-line', 'fp-string', ...styleClasses(suggestStyle));
+
+            //recognize http(s) URLs in otherwise-plain text and make them
+            //clickable. The field stays one fp-line box: text and inline anchors
+            //flow inside it (the anchors omit fp-line, so no inter-field margin
+            //splits the sentence). The no-URL case - the overwhelming majority -
+            //keeps the original single innerText fill.
+            const segments = splitUrlSegments(field);
+            if (segments.some(seg => 'url' in seg)) {
+                for (const seg of segments) {
+                    if ('text' in seg) {
+                        span.appendChild(document.createTextNode(seg.text));
+                    } else {
+                        span.appendChild(makeAnchor(seg.url, seg.url, styleClasses(suggestStyle)));
+                    }
+                }
+            } else {
+                span.innerText = field;
+            }
+
             stringFrag.appendChild(span);
             return stringFrag;
         };
@@ -497,13 +530,8 @@ export class FluidityUI {
                 linkFrag.appendChild(span);
                 return linkFrag;
             }
-            const a = document.createElement('a');
-            a.href = field.location;
-            a.innerText = field.name;
-            a.classList.add('fp-line', 'fp-link', ...styleClasses(suggestStyle));
-            a.setAttribute('target', '_blank');
-            a.rel = 'noopener noreferrer';
-            linkFrag.appendChild(a);
+            //a LINK field is its own box, so it keeps fp-line (the inter-field margin)
+            linkFrag.appendChild(makeAnchor(field.location, field.name, ['fp-line', ...styleClasses(suggestStyle)]));
             return linkFrag;
         };
 

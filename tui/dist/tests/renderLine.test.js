@@ -66,6 +66,21 @@ void test('LINK fields: OSC 8 when supported, name-only otherwise, --show-urls a
     const withUrl = renderLine(p, { ...opts('mono'), showUrls: true });
     assert.ok(withUrl.endsWith('Test Net (https://ham.live/x)'));
 });
+void test('http(s) URLs inside STRING fields linkify too (web parity): OSC 8 / mono / --show-urls', () => {
+    const p = {
+        ...packet,
+        formattedData: [{ suggestStyle: 0, field: 'see https://ham.live/x now', fieldType: 'STRING' }]
+    };
+    const withOsc = renderLine(p, { ...opts('truecolor'), caps: caps('truecolor', true) });
+    assert.ok(withOsc.includes('\x1b]8;;https://ham.live/x\x07'), 'inline URL opens an OSC 8 hyperlink');
+    assert.ok(withOsc.includes('\x1b]8;;\x07'), 'OSC 8 close');
+    const plain = renderLine(p, opts('mono'));
+    assert.ok(plain.includes('https://ham.live/x'), 'the URL text is shown');
+    assert.ok(!plain.includes('\x1b]8'), 'no OSC 8 in a non-hyperlink terminal');
+    const withUrl = renderLine(p, { ...opts('mono'), showUrls: true });
+    assert.ok(withUrl.endsWith('now'), 'trailing text preserved');
+    assert.ok(!/\(https:\/\/ham\.live\/x\)/.test(withUrl), 'no redundant (url) suffix for an inline URL');
+});
 void test('DATE fields render local HH:MM (web parity)', () => {
     const p = {
         ...packet,

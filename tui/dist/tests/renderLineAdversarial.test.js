@@ -58,6 +58,12 @@ void test('a VALID link may carry control chars in its NAME - they must be strip
     const withoutFrames = line.split(`${ESC}]8;;`).join('').split(BEL).join('');
     assertEscapeFree(withoutFrames, 'valid-link-name (frames removed)');
 });
+void test('a control-bearing URL inside a STRING is sanitized as text, never an OSC 8 hyperlink', () => {
+    const p = pkt([{ suggestStyle: 0, field: `go http://e${BEL}vil.test/p stop`, fieldType: 'STRING' }]);
+    const line = renderLine(p, opts('mono', { caps: caps('mono', true) }));
+    assertEscapeFree(line, 'control-bearing-url-in-string');
+    assert.ok(!line.includes(`${ESC}]8`), 'no OSC 8 opened for a control-bearing URL');
+});
 void test('control bytes are stripped from site and description as well', () => {
     const p = pkt([{ suggestStyle: 0, field: 'ok', fieldType: 'STRING' }]);
     p.site = evil('S');

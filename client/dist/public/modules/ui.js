@@ -2,6 +2,7 @@ import { fetchLogger } from '#@shared/modules/logger.js';
 import { confFromDOM } from '#@shared/modules/fluidityConfig.js';
 import { inBrowser } from '#@shared/modules/utils.js';
 import { isFluidityLink, decodeSuggestStyle } from '#@shared/types.js';
+import { splitUrlSegments } from '#@shared/modules/linkify.js';
 import { livenessOf } from './pulse.js';
 import { typeIn } from './typewriter.js';
 const conf = inBrowser() ? confFromDOM() : undefined;
@@ -360,11 +361,33 @@ export class FluidityUI {
             const { color, trim } = decodeSuggestStyle(suggestStyle);
             return trim ? [`fp-color-${color}`, 'fp-trim'] : [`fp-color-${color}`];
         };
+        const makeAnchor = (location, text, classes) => {
+            const a = document.createElement('a');
+            a.href = location;
+            a.innerText = text;
+            a.classList.add('fp-link', ...classes);
+            a.setAttribute('target', '_blank');
+            a.rel = 'noopener noreferrer';
+            return a;
+        };
         const markupStringType = (field, suggestStyle = 0) => {
             const stringFrag = document.createDocumentFragment();
             const span = document.createElement('span');
-            span.innerText = field;
             span.classList.add('fp-line', 'fp-string', ...styleClasses(suggestStyle));
+            const segments = splitUrlSegments(field);
+            if (segments.some(seg => 'url' in seg)) {
+                for (const seg of segments) {
+                    if ('text' in seg) {
+                        span.appendChild(document.createTextNode(seg.text));
+                    }
+                    else {
+                        span.appendChild(makeAnchor(seg.url, seg.url, styleClasses(suggestStyle)));
+                    }
+                }
+            }
+            else {
+                span.innerText = field;
+            }
             stringFrag.appendChild(span);
             return stringFrag;
         };
@@ -377,13 +400,7 @@ export class FluidityUI {
                 linkFrag.appendChild(span);
                 return linkFrag;
             }
-            const a = document.createElement('a');
-            a.href = field.location;
-            a.innerText = field.name;
-            a.classList.add('fp-line', 'fp-link', ...styleClasses(suggestStyle));
-            a.setAttribute('target', '_blank');
-            a.rel = 'noopener noreferrer';
-            linkFrag.appendChild(a);
+            linkFrag.appendChild(makeAnchor(field.location, field.name, ['fp-line', ...styleClasses(suggestStyle)]));
             return linkFrag;
         };
         const markupDateType = (field, suggestStyle = 0) => {

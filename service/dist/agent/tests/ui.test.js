@@ -89,6 +89,47 @@ void test('LINK and DATE fields render as anchor and time elements', () => {
     assert.ok(el.querySelector('span.fp-date'), 'DATE field should render a date span');
     assert.ok(el.querySelector('span.fp-color-2'), 'STRING style class applied');
 });
+void test('http(s) URLs inside plain STRING fields render as inline clickable anchors', () => {
+    ui.packetAdd(pkt(6001, 'Loop Cyn', 'genericSerial', [str('see https://example.com/path now', 2)]));
+    const el = byId('fp-seq-6001');
+    const a = el.querySelector('a.fp-link');
+    assert.ok(a, 'an http(s) URL in a STRING field becomes an anchor');
+    assert.equal(a.getAttribute('href'), 'https://example.com/path');
+    assert.equal(a.getAttribute('target'), '_blank');
+    assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(a.textContent, 'https://example.com/path', 'the URL itself is the link text');
+    const span = el.querySelector('span.fp-string');
+    assert.ok(span, 'the field is still a single fp-line box');
+    assert.equal(span.textContent, 'see https://example.com/path now');
+    assert.ok(!a.classList.contains('fp-line'), 'inline URL anchor omits the fp-line margin');
+    assert.ok(a.classList.contains('fp-color-2'), 'inline anchor inherits the field color');
+});
+void test('non-http(s) and control-bearing URL-like tokens in STRING fields stay plain text', () => {
+    ui.packetAdd(pkt(6101, 'Loop Cyn', 'genericSerial', [
+        str('open javascript:alert(1) or ftp://host/f', 0),
+        str('http://e\u0007vil.example/x', 0)
+    ]));
+    const el = byId('fp-seq-6101');
+    assert.equal(el.querySelector('a'), null, 'no anchor for javascript:/ftp:/control-bearing tokens');
+    assert.match(el.textContent ?? '', /javascript:alert\(1\)/, 'the words still render, just not linked');
+    assert.match(el.textContent ?? '', /vil\.example/);
+});
+void test('splitUrlSegments: ordering and the untrusted-input bounds', async () => {
+    const { splitUrlSegments } = await import('#@shared/modules/linkify.js');
+    assert.deepEqual(splitUrlSegments('just a log line, no urls'), [{ text: 'just a log line, no urls' }]);
+    assert.deepEqual(splitUrlSegments('go https://a.test/x now'), [
+        { text: 'go ' },
+        { url: 'https://a.test/x' },
+        { text: ' now' }
+    ]);
+    assert.deepEqual(splitUrlSegments('x http://a\u0007b.test y'), [{ text: 'x http://a\u0007b.test y' }]);
+    const many = Array.from({ length: 12 }, (_, i) => `https://h.test/${i}`).join(' ');
+    const segs = splitUrlSegments(many);
+    assert.equal(segs.filter(s => 'url' in s).length, 8, 'caps anchors per field so one absurd line cannot balloon the DOM');
+    assert.ok(segs.some(s => 'text' in s && s.text.includes('https://h.test/8')), 'the overflow URLs render as plain text');
+    const huge = `https://h.test/${'a'.repeat(2100)}`;
+    assert.deepEqual(splitUrlSegments(huge), [{ text: huge }]);
+});
 const click = (el) => {
     el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
 };
